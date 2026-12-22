@@ -72,3 +72,15 @@ func (m *MockEventRepository) UpdateSeat(ctx context.Context, seat *entity.Seat)
 	args := m.Called(ctx, seat)
 	return args.Error(0)
 }
+
+func (m *MockEventRepository) FindEventByID(ctx context.Context, eventID uint) (*aggregate.Event, error) {
+	args := m.Called(ctx, eventID)
+
+	var event *aggregate.Event
+
+	if args.Get(0) != nil {
+		event = args.Get(0).(*aggregate.Event)
+	}
+
+	return event, args.Error(1)
+}

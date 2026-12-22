@@ -70,6 +70,14 @@ func TestReserveSeatSuccess(t *testing.T) {
 
 	repo.On("FindSeatByIDForUpdate", mock.Anything, eventID, seatID).Return(seat, nil)
 
+	event := &aggregate.Event{
+		ID:          eventID,
+		Name:        "Concert",
+		IsCancelled: false,
+	}
+
+	repo.On("FindEventByID", mock.Anything, eventID).Return(event, nil)
+
 	repo.On("UpdateSeat", mock.Anything, seat).Return(nil)
 
 	producer.On("Publish", mock.Anything, "seat.reserved", mock.Anything).Return(nil)
@@ -155,6 +163,14 @@ func TestReserveSeatAlreadyReserved(t *testing.T) {
 
 	repo.On("FindSeatByIDForUpdate", mock.Anything, eventID, seatID).Return(seat, nil)
 
+	event := &aggregate.Event{
+		ID:          eventID,
+		Name:        "Concert",
+		IsCancelled: false,
+	}
+
+	repo.On("FindEventByID", mock.Anything, eventID).Return(event, nil)
+
 	repo.On("Transaction", mock.Anything, mock.Anything).Return(nil)
 
 	u := usecase.NewEventUsecase(repo, nil, producer)
@@ -189,6 +205,14 @@ func TestReserveSeatUpdateError(t *testing.T) {
 	t.Logf("seat pointer=%p status=%q", seat, seat.Status)
 
 	repo.On("FindSeatByIDForUpdate", mock.Anything, eventID, seatID).Return(seat, nil)
+
+	event := &aggregate.Event{
+		ID:          eventID,
+		Name:        "Concert",
+		IsCancelled: false,
+	}
+
+	repo.On("FindEventByID", mock.Anything, eventID).Return(event, nil)
 
 	repo.On("UpdateSeat", mock.Anything, seat).Return(expectedErr)
 
@@ -227,6 +251,14 @@ func TestReserveSeatPublishError(t *testing.T) {
 
 	repo.On("FindSeatByIDForUpdate", mock.Anything, eventID, seatID).Return(seat, nil)
 
+	event := &aggregate.Event{
+		ID:          eventID,
+		Name:        "Concert",
+		IsCancelled: false,
+	}
+
+	repo.On("FindEventByID", mock.Anything, eventID).Return(event, nil)
+
 	repo.On("UpdateSeat", mock.Anything, seat).Return(nil)
 
 	producer.On("Publish", mock.Anything, "seat.reserved", mock.Anything).Return(expectedErr)
@@ -244,4 +276,76 @@ func TestReserveSeatPublishError(t *testing.T) {
 	repo.AssertExpectations(t)
 
 	producer.AssertExpectations(t)
+}
+
+func TestReserveSeatEventCancelled(t *testing.T) {
+	repo := new(mocks.MockEventRepository)
+	producer := new(mocks.MockEventProducer)
+
+	eventID := uint(1)
+	seatID := uint(10)
+	userID := uint(100)
+
+	seat := &entity.Seat{
+		ID:         seatID,
+		EventID:    eventID,
+		SeatNumber: "A1",
+		Status:     valueobject.SeatAvailable,
+		Version:    0,
+	}
+
+	event := &aggregate.Event{
+		ID:          eventID,
+		Name:        "Concert",
+		IsCancelled: true,
+	}
+
+	repo.On(
+		"FindSeatByIDForUpdate",
+		mock.Anything,
+		eventID,
+		seatID,
+	).Return(seat, nil)
+
+	repo.On(
+		"FindEventByID",
+		mock.Anything,
+		eventID,
+	).Return(event, nil)
+
+	repo.On("Transaction", mock.Anything, mock.Anything).Return(nil)
+
+	u := usecase.NewEventUsecase(repo, nil, producer)
+
+	err := u.ReserveSeat(
+		context.Background(),
+		eventID,
+		seatID,
+		userID,
+	)
+
+	require.ErrorIs(t, err, aggregate.ErrEventCancelled)
+
+	require.Equal(
+		t,
+		valueobject.SeatAvailable,
+		seat.Status,
+	)
+
+	repo.AssertNotCalled(
+		t,
+		"UpdateSeat",
+		mock.Anything,
+		mock.Anything,
+	)
+
+	producer.AssertNotCalled(
+		t,
+		"Publish",
+		mock.Anything,
+		mock.Anything,
+		mock.Anything,
+	)
+
+	repo.AssertExpectations(t)
 }

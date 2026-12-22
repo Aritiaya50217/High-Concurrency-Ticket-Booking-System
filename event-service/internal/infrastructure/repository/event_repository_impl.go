@@ -57,8 +57,9 @@ func (r *eventRepository) FindByID(ctx context.Context, id uint) (*aggregate.Eve
 	}
 
 	event := &aggregate.Event{
-		ID:   eventModel.ID,
-		Name: eventModel.Name,
+		ID:          eventModel.ID,
+		Name:        eventModel.Name,
+		IsCancelled: eventModel.IsCancelled,
 	}
 
 	for _, seat := range eventModel.Seats {
@@ -140,8 +141,9 @@ func (r *eventRepository) FindByIDForUpdate(ctx context.Context, eventID uint) (
 	}
 
 	event := &aggregate.Event{
-		ID:   eventModel.ID,
-		Name: eventModel.Name,
+		ID:          eventModel.ID,
+		Name:        eventModel.Name,
+		IsCancelled: eventModel.IsCancelled,
 	}
 
 	for _, seat := range eventModel.Seats {
@@ -204,4 +206,17 @@ func (r *eventRepository) FindSeatByIDForUpdate(ctx context.Context, eventID, se
 		Version:    seatModel.Version,
 	}
 	return seat, nil
+}
+
+func (r *eventRepository) FindEventByID(ctx context.Context, eventID uint) (*aggregate.Event, error) {
+	var eventModel model.EventModel
+	if err := r.db.WithContext(ctx).First(&eventModel, eventID).Error; err != nil {
+		return nil, err
+	}
+
+	return &aggregate.Event{
+		ID:          eventModel.ID,
+		Name:        eventModel.Name,
+		IsCancelled: eventModel.IsCancelled,
+	}, nil
 }

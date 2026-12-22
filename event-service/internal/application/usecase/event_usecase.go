@@ -35,18 +35,28 @@ func (u *EventUsecase) ReserveSeat(ctx context.Context, eventID, seatID, userID 
 	var reservedEvent *domainEvent.SeatReserved
 
 	if err := u.repo.Transaction(ctx, func(repo repository.EventRepository) error {
+		// Lock เฉพาะ seat ที่กำลังจะ reserve
 		seat, err := repo.FindSeatByIDForUpdate(ctx, eventID, seatID)
 		if err != nil {
 			return err
+		}
+
+		// ตรวจสอบ event status หลังจาก lock seat
+		event, err := repo.FindEventByID(ctx, eventID)
+		if err != nil {
+			return err
+		}
+
+		if event.IsCancelled {
+			return aggregate.ErrEventCancelled
 		}
 
 		if err := seat.Reserve(); err != nil {
 			return err
 		}
 
-		result := repo.UpdateSeat(ctx, seat)
-		if result != nil {
-			return result
+		if err := repo.UpdateSeat(ctx, seat); err != nil {
+			return err
 		}
 
 		reservedEvent = domainEvent.NewSeatReserved(eventID, seatID, userID)
