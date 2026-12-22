@@ -35,25 +35,21 @@ func (u *EventUsecase) ReserveSeat(ctx context.Context, eventID, seatID, userID 
 	var reservedEvent *domainEvent.SeatReserved
 
 	if err := u.repo.Transaction(ctx, func(repo repository.EventRepository) error {
-		event, err := repo.FindByIDForUpdate(ctx, eventID)
+		seat, err := repo.FindSeatByIDForUpdate(ctx, eventID, seatID)
 		if err != nil {
 			return err
 		}
 
-		if err := event.ReserveSeat(seatID); err != nil {
+		if err := seat.Reserve(); err != nil {
 			return err
 		}
 
-		if err := repo.Update(ctx, event); err != nil {
-			return err
+		result := repo.UpdateSeat(ctx, seat)
+		if result != nil {
+			return result
 		}
 
-		reservedEvent = domainEvent.NewSeatReserved(
-			eventID,
-			seatID,
-			userID,
-		)
-
+		reservedEvent = domainEvent.NewSeatReserved(eventID, seatID, userID)
 		return nil
 
 	}); err != nil {
@@ -61,7 +57,6 @@ func (u *EventUsecase) ReserveSeat(ctx context.Context, eventID, seatID, userID 
 	}
 
 	// publish event หลัง transaction commit
-
 	data, err := json.Marshal(reservedEvent)
 	if err != nil {
 		log.Println("SeatReserved error : ", err)

@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/Aritiaya50217/High-Concurrency-Ticket-Booking-System/event-service/internal/domain/aggregate"
+	"github.com/Aritiaya50217/High-Concurrency-Ticket-Booking-System/event-service/internal/domain/entity"
 	"github.com/Aritiaya50217/High-Concurrency-Ticket-Booking-System/event-service/internal/domain/repository"
 	"github.com/stretchr/testify/mock"
 )
@@ -54,4 +55,20 @@ func (m *MockEventRepository) Transaction(ctx context.Context, fn func(repositor
 	}
 
 	return fn(m)
+}
+
+func (m *MockEventRepository) FindSeatByIDForUpdate(ctx context.Context, eventID, seatID uint) (*entity.Seat, error) {
+	args := m.Called(ctx, eventID, seatID)
+
+	var seat *entity.Seat
+	if args.Get(0) != nil {
+		seat = args.Get(0).(*entity.Seat)
+	}
+
+	return seat, args.Error(1)
+}
+
+func (m *MockEventRepository) UpdateSeat(ctx context.Context, seat *entity.Seat) error {
+	args := m.Called(ctx, seat)
+	return args.Error(0)
 }

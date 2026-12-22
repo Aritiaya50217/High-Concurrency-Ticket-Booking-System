@@ -60,28 +60,19 @@ func TestReserveSeatSuccess(t *testing.T) {
 	seatID := uint(10)
 	userID := uint(100)
 
-	seatNumber := "A1"
-
-	event := &aggregate.Event{
-		ID:          eventID,
-		Name:        "Concert",
-		IsCancelled: false,
-		Seats: []*entity.Seat{
-			{
-				ID:         seatID,
-				EventID:    eventID,
-				SeatNumber: seatNumber,
-				Status:     valueobject.SeatAvailable,
-				Version:    0,
-			},
-		},
+	seat := &entity.Seat{
+		ID:         seatID,
+		EventID:    eventID,
+		SeatNumber: "A1",
+		Status:     valueobject.SeatAvailable,
+		Version:    0,
 	}
 
-	repo.On("FindByIDForUpdate", mock.Anything, eventID).Return(event, nil)
+	repo.On("FindSeatByIDForUpdate", mock.Anything, eventID, seatID).Return(seat, nil)
 
-	repo.On("Update", mock.Anything, event).Return(nil)
+	repo.On("UpdateSeat", mock.Anything, seat).Return(nil)
 
-	producer.On("Publish", mock.Anything, mock.Anything, mock.Anything).Return(nil)
+	producer.On("Publish", mock.Anything, "seat.reserved", mock.Anything).Return(nil)
 
 	repo.On("Transaction", mock.Anything, mock.Anything).Return(nil)
 
@@ -91,13 +82,13 @@ func TestReserveSeatSuccess(t *testing.T) {
 
 	require.NoError(t, err)
 
-	require.Equal(t, valueobject.SeatReserved, event.Seats[0].Status)
+	require.Equal(t, valueobject.SeatReserved, seat.Status)
 
 	repo.AssertExpectations(t)
 	producer.AssertExpectations(t)
 }
 
-func TestReserveSeatEventNotFound(t *testing.T) {
+func TestReserveSeatSeatRepositoryError(t *testing.T) {
 	repo := new(mocks.MockEventRepository)
 	producer := new(mocks.MockEventProducer)
 
@@ -105,9 +96,9 @@ func TestReserveSeatEventNotFound(t *testing.T) {
 	seatID := uint(10)
 	userID := uint(100)
 
-	expectedErr := errors.New("event not found")
+	expectedErr := errors.New("seat not found")
 
-	repo.On("FindByIDForUpdate", mock.Anything, eventID).Return(nil, expectedErr)
+	repo.On("FindSeatByIDForUpdate", mock.Anything, eventID, seatID).Return(nil, expectedErr)
 
 	repo.On("Transaction", mock.Anything, mock.Anything).Return(nil)
 
@@ -130,24 +121,7 @@ func TestReserveSeatSeatNotFound(t *testing.T) {
 	seatID := uint(999)
 	userID := uint(100)
 
-	seatNumber := "A1"
-
-	event := &aggregate.Event{
-		ID:          eventID,
-		Name:        "Concert",
-		IsCancelled: false,
-		Seats: []*entity.Seat{
-			{
-				ID:         10,
-				EventID:    eventID,
-				SeatNumber: seatNumber,
-				Status:     valueobject.SeatAvailable,
-				Version:    0,
-			},
-		},
-	}
-
-	repo.On("FindByIDForUpdate", mock.Anything, eventID).Return(event, nil)
+	repo.On("FindSeatByIDForUpdate", mock.Anything, eventID, seatID).Return(nil, aggregate.ErrSeatNotFound)
 
 	repo.On("Transaction", mock.Anything, mock.Anything).Return(nil)
 
@@ -158,7 +132,8 @@ func TestReserveSeatSeatNotFound(t *testing.T) {
 	require.ErrorIs(t, err, aggregate.ErrSeatNotFound)
 
 	repo.AssertExpectations(t)
-	repo.AssertNotCalled(t, "Update", mock.Anything, mock.Anything)
+
+	repo.AssertNotCalled(t, "UpdateSeat", mock.Anything, mock.Anything)
 	producer.AssertNotCalled(t, "Publish", mock.Anything, mock.Anything, mock.Anything)
 }
 
@@ -169,24 +144,16 @@ func TestReserveSeatAlreadyReserved(t *testing.T) {
 	eventID := uint(1)
 	seatID := uint(10)
 	userID := uint(100)
-	seatNumber := "A1"
 
-	event := &aggregate.Event{
-		ID:          eventID,
-		Name:        "Concert",
-		IsCancelled: false,
-		Seats: []*entity.Seat{
-			{
-				ID:         seatID,
-				EventID:    eventID,
-				SeatNumber: seatNumber,
-				Status:     valueobject.SeatReserved,
-				Version:    0,
-			},
-		},
+	seat := &entity.Seat{
+		ID:         seatID,
+		EventID:    eventID,
+		SeatNumber: "A1",
+		Status:     valueobject.SeatReserved,
+		Version:    0,
 	}
 
-	repo.On("FindByIDForUpdate", mock.Anything, eventID).Return(event, nil)
+	repo.On("FindSeatByIDForUpdate", mock.Anything, eventID, seatID).Return(seat, nil)
 
 	repo.On("Transaction", mock.Anything, mock.Anything).Return(nil)
 
@@ -197,7 +164,7 @@ func TestReserveSeatAlreadyReserved(t *testing.T) {
 	require.ErrorIs(t, err, entity.ErrSeatNotAvailable)
 
 	repo.AssertExpectations(t)
-	repo.AssertNotCalled(t, "Update", mock.Anything, mock.Anything)
+	repo.AssertNotCalled(t, "UpdateSeat", mock.Anything, mock.Anything)
 	producer.AssertNotCalled(t, "Publish", mock.Anything, mock.Anything, mock.Anything)
 }
 
@@ -208,34 +175,30 @@ func TestReserveSeatUpdateError(t *testing.T) {
 	eventID := uint(1)
 	seatID := uint(10)
 	userID := uint(100)
-	seatNumber := "A1"
 
 	expectedErr := errors.New("update failed")
 
-	event := &aggregate.Event{
-		ID:          eventID,
-		Name:        "Concert",
-		IsCancelled: false,
-		Seats: []*entity.Seat{
-			{
-				ID:         seatID,
-				EventID:    eventID,
-				SeatNumber: seatNumber,
-				Status:     valueobject.SeatAvailable,
-				Version:    0,
-			},
-		},
+	seat := &entity.Seat{
+		ID:         seatID,
+		EventID:    eventID,
+		SeatNumber: "A1",
+		Status:     valueobject.SeatAvailable,
+		Version:    0,
 	}
 
-	repo.On("FindByIDForUpdate", mock.Anything, eventID).Return(event, nil)
+	t.Logf("seat pointer=%p status=%q", seat, seat.Status)
 
-	repo.On("Update", mock.Anything, event).Return(expectedErr)
+	repo.On("FindSeatByIDForUpdate", mock.Anything, eventID, seatID).Return(seat, nil)
+
+	repo.On("UpdateSeat", mock.Anything, seat).Return(expectedErr)
 
 	repo.On("Transaction", mock.Anything, mock.Anything).Return(nil)
 
 	u := usecase.NewEventUsecase(repo, nil, producer)
 
 	err := u.ReserveSeat(context.Background(), eventID, seatID, userID)
+
+	t.Logf("after ReserveSeat: status=%q err=%v", seat.Status, err)
 
 	require.ErrorIs(t, err, expectedErr)
 
@@ -254,23 +217,17 @@ func TestReserveSeatPublishError(t *testing.T) {
 
 	expectedErr := errors.New("publish failed")
 
-	event := &aggregate.Event{
-		ID:          eventID,
-		Name:        "Concert",
-		IsCancelled: false,
-		Seats: []*entity.Seat{
-			{
-				ID:         seatID,
-				EventID:    eventID,
-				SeatNumber: "A1",
-				Status:     valueobject.SeatAvailable,
-				Version:    0,
-			},
-		},
+	seat := &entity.Seat{
+		ID:         seatID,
+		EventID:    eventID,
+		SeatNumber: "A1",
+		Status:     valueobject.SeatAvailable,
+		Version:    0,
 	}
-	repo.On("FindByIDForUpdate", mock.Anything, eventID).Return(event, nil)
 
-	repo.On("Update", mock.Anything, event).Return(nil)
+	repo.On("FindSeatByIDForUpdate", mock.Anything, eventID, seatID).Return(seat, nil)
+
+	repo.On("UpdateSeat", mock.Anything, seat).Return(nil)
 
 	producer.On("Publish", mock.Anything, "seat.reserved", mock.Anything).Return(expectedErr)
 
@@ -282,7 +239,7 @@ func TestReserveSeatPublishError(t *testing.T) {
 
 	require.ErrorIs(t, err, expectedErr)
 
-	require.Equal(t, valueobject.SeatReserved, event.Seats[0].Status)
+	require.Equal(t, valueobject.SeatReserved, seat.Status)
 
 	repo.AssertExpectations(t)
 

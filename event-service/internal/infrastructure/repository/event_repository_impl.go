@@ -84,7 +84,7 @@ func (r *eventRepository) Update(ctx context.Context, event *aggregate.Event) er
 			seat.Status,
 			seat.Version,
 		)
-		
+
 		if seat.ID == 0 {
 			if err := r.db.WithContext(ctx).Create(&model.SeatModel{
 				EventID:    event.ID,
@@ -163,4 +163,45 @@ func (r *eventRepository) FindByIDForUpdate(ctx context.Context, eventID uint) (
 	}
 
 	return event, nil
+}
+
+func (r *eventRepository) UpdateSeat(ctx context.Context, seat *entity.Seat) error {
+	result := r.db.WithContext(ctx).Model(&model.SeatModel{}).Where("id = ? AND version = ?", seat.ID, seat.Version).
+		Updates(map[string]interface{}{
+			"status":  string(seat.Status),
+			"version": seat.Version + 1,
+		})
+
+	if result.Error != nil {
+		return result.Error
+	}
+
+	if result.RowsAffected == 0 {
+		return errors.New("seat updated by another transaction")
+	}
+	seat.Version++
+
+	return nil
+}
+
+func (r *eventRepository) FindSeatByIDForUpdate(ctx context.Context, eventID, seatID uint) (*entity.Seat, error) {
+	var seatModel model.SeatModel
+	err := r.db.WithContext(ctx).Clauses(clause.Locking{
+		Strength: "UPDATE",
+	}).
+		Where("id = ? AND event_id = ?", seatID, eventID).
+		First(&seatModel).Error
+
+	if err != nil {
+		return nil, err
+	}
+
+	seat := &entity.Seat{
+		ID:         seatModel.ID,
+		EventID:    seatModel.EventID,
+		SeatNumber: seatModel.SeatNumber,
+		Status:     valueobject.SeatStatus(seatModel.Status),
+		Version:    seatModel.Version,
+	}
+	return seat, nil
 }
