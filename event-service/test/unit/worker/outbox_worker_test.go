@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/Aritiaya50217/High-Concurrency-Ticket-Booking-System/event-service/internal/domain/repository"
 	"github.com/Aritiaya50217/High-Concurrency-Ticket-Booking-System/event-service/internal/worker"
@@ -80,5 +81,36 @@ func TestOutboxWorker_Process_GetUnpublishedFailed(t *testing.T) {
 	require.Error(t, err)
 
 	producer.AssertNotCalled(t, "Publish")
+
+}
+
+func TestOutboxWorker_Run(t *testing.T) {
+	repo := new(mocks.MockOutboxRepository)
+	producer := new(mocks.MockEventProducer)
+
+	repo.On("GetUnpublished", mock.Anything, 100).Return([]*repository.OutboxEvent{}, nil)
+	w := worker.NewOutboxWorker(repo, producer)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	done := make(chan struct{})
+
+	go func() {
+		w.Run(ctx, 10*time.Millisecond)
+		close(done)
+	}()
+
+	time.Sleep(30 * time.Millisecond)
+
+	cancel()
+
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("worker did not stop")
+	}
+
+	repo.AssertExpectations(t)
 
 }

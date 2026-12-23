@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"net"
 	"os"
+	"time"
 
 	"github.com/Aritiaya50217/High-Concurrency-Ticket-Booking-System/event-service/internal/infrastructure/metrics"
 
@@ -61,11 +63,22 @@ func main() {
 
 	inboxRepo := infraRepo.NewInboxRepository(db)
 
+	outboxRepo := infraRepo.NewOutboxRepository(db)
+
 	seatUsecase := usecase.NewSeatUsecase(eventRepo)
 
 	producer := kafkaInfra.NewProducer(cfg.Kafka.Brokers, "seat-events")
 
 	eventProducerRepo := infraRepo.NewEventProducerRepository(producer)
+
+	outboxWorker := worker.NewOutboxWorker(
+		outboxRepo,
+		eventProducerRepo,
+	)
+
+	go outboxWorker.Run(context.Background(), 1*time.Second)
+
+	log.Println("Outbox worker started")
 
 	eventUsecase := usecase.NewEventUsecase(eventRepo, inboxRepo, eventProducerRepo)
 

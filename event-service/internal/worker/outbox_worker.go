@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"log"
+	"time"
 
 	domainRepo "github.com/Aritiaya50217/High-Concurrency-Ticket-Booking-System/event-service/internal/domain/repository"
 )
@@ -41,4 +42,22 @@ func (w *OutboxWorker) Process(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+func (w *OutboxWorker) Run(ctx context.Context, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+
+		case <-ticker.C:
+			if err := w.Process(ctx); err != nil {
+				log.Printf("outbox worker process failed: %v", err)
+			}
+		}
+	}
+
 }
