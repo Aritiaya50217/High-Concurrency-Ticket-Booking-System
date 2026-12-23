@@ -220,3 +220,20 @@ func (r *eventRepository) FindEventByID(ctx context.Context, eventID uint) (*agg
 		IsCancelled: eventModel.IsCancelled,
 	}, nil
 }
+
+func (r *eventRepository) CreateOutbox(ctx context.Context, event *domainRepo.OutboxEvent) error {
+	outboxModel := model.OutboxModel{
+		EventID:   event.EventID,
+		EventType: event.EventType,
+		Payload:   event.Payload,
+		Published: false,
+	}
+
+	if err := r.db.WithContext(ctx).Create(&outboxModel).Error; err != nil {
+		return err
+	}
+
+	event.ID = outboxModel.ID
+
+	return nil
+}

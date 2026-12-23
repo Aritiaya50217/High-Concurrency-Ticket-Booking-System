@@ -34,7 +34,7 @@ func (u *EventUsecase) Create(ctx context.Context, name string) (*aggregate.Even
 func (u *EventUsecase) ReserveSeat(ctx context.Context, eventID, seatID, userID uint) error {
 	var reservedEvent *domainEvent.SeatReserved
 
-	if err := u.repo.Transaction(ctx, func(repo repository.EventRepository) error {
+	return u.repo.Transaction(ctx, func(repo repository.EventRepository) error {
 		// Lock เฉพาะ seat ที่กำลังจะ reserve
 		seat, err := repo.FindSeatByIDForUpdate(ctx, eventID, seatID)
 		if err != nil {
@@ -51,29 +51,38 @@ func (u *EventUsecase) ReserveSeat(ctx context.Context, eventID, seatID, userID 
 			return aggregate.ErrEventCancelled
 		}
 
+		// Domain logic
 		if err := seat.Reserve(); err != nil {
 			return err
 		}
 
+		// Update seat
 		if err := repo.UpdateSeat(ctx, seat); err != nil {
 			return err
 		}
 
+		// Create domain event
 		reservedEvent = domainEvent.NewSeatReserved(eventID, seatID, userID)
+
+		// publish event หลัง transaction commit
+		data, err := json.Marshal(reservedEvent)
+		if err != nil {
+			log.Println("SeatReserved error : ", err)
+			return err
+		}
+
+		// Save event into Outbox
+		outboxEvent := &repository.OutboxEvent{
+			EventID:   reservedEvent.ID,
+			EventType: "seat.reserved",
+			Payload:   string(data),
+		}
+
+		if err := repo.CreateOutbox(ctx, outboxEvent); err != nil {
+			return err
+		}
 		return nil
-
-	}); err != nil {
-		return err
-	}
-
-	// publish event หลัง transaction commit
-	data, err := json.Marshal(reservedEvent)
-	if err != nil {
-		log.Println("SeatReserved error : ", err)
-		return err
-	}
-
-	return u.eventProducer.Publish(ctx, "seat.reserved", data)
+	})
 }
 
 func (u *EventUsecase) HandleBookingCreated(ctx context.Context, event domainEvent.BookingCreated) error {

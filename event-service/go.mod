@@ -15,7 +15,10 @@ require (
 	gorm.io/gorm v1.31.1
 )
 
-require google.golang.org/genproto/googleapis/rpc v0.0.0-20260817212433-ac3dfec99bb1 // indirect
+require (
+	github.com/google/uuid v1.6.0 // indirect
+	google.golang.org/genproto/googleapis/rpc v0.0.0-20260817212433-ac3dfec99bb1 // indirect
+)
 
 require (
 	github.com/Aritiaya50217/High-Concurrency-Ticket-Booking-System/contracts v0.0.0

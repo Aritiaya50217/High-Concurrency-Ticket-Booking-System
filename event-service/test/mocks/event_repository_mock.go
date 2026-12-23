@@ -84,3 +84,8 @@ func (m *MockEventRepository) FindEventByID(ctx context.Context, eventID uint) (
 
 	return event, args.Error(1)
 }
+
+func (m *MockEventRepository) CreateOutbox(ctx context.Context, event *repository.OutboxEvent) error {
+	args := m.Called(ctx, event)
+	return args.Error(0)
+}
