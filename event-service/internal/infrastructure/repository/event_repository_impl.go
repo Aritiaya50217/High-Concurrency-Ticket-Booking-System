@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"time"
 
 	"github.com/Aritiaya50217/High-Concurrency-Ticket-Booking-System/event-service/internal/domain/aggregate"
 	"github.com/Aritiaya50217/High-Concurrency-Ticket-Booking-System/event-service/internal/domain/entity"
@@ -236,4 +237,34 @@ func (r *eventRepository) CreateOutbox(ctx context.Context, event *domainRepo.Ou
 	event.ID = outboxModel.ID
 
 	return nil
+}
+
+func (r *eventRepository) GetUnpublished(ctx context.Context, limit int) ([]*domainRepo.OutboxEvent, error) {
+	var models []model.OutboxModel
+
+	err := r.db.WithContext(ctx).Where("published = ?", false).Order("id ASC").Limit(limit).Find(&models).Error
+	if err != nil {
+		return nil, err
+	}
+
+	events := make([]*domainRepo.OutboxEvent, 0, len(models))
+	for _, item := range models {
+		events = append(events, &domainRepo.OutboxEvent{
+			ID:        item.ID,
+			EventID:   item.EventID,
+			EventType: item.EventType,
+			Payload:   item.Payload,
+		})
+	}
+	return events, nil
+}
+
+func (r *eventRepository) MarkPublished(ctx context.Context, id uint) error {
+	now := time.Now()
+
+	return r.db.WithContext(ctx).Model(&model.OutboxModel{}).Where("id = ? AND published = ?", id, false).
+		Updates(map[string]interface{}{
+			"published":    true,
+			"published_at": now,
+		}).Error
 }

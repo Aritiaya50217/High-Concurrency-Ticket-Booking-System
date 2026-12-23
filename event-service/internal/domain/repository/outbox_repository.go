@@ -11,4 +11,6 @@ type OutboxEvent struct {
 
 type OutboxRepository interface {
 	Create(ctx context.Context, event *OutboxEvent) error
+	GetUnpublished(ctx context.Context, limit int) ([]*OutboxEvent, error)
+	MarkPublished(ctx context.Context, id uint) error
 }
