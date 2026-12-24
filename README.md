@@ -1,86 +1,103 @@
 # High-Concurrency Ticket Booking System
 
-A backend-focused distributed ticket booking system built with **Go**, designed to demonstrate how to handle **high-concurrency seat reservations**, **distributed service communication**, **event-driven architecture**, and **reliable asynchronous processing**.
+A backend-focused distributed ticket booking system built with **Go**, designed to demonstrate **high-concurrency seat reservation**, **distributed service communication**, **event-driven architecture**, **reliable asynchronous processing**, and **application observability**.
 
-The project focuses on backend engineering concepts such as:
+The project focuses on practical backend engineering concepts including:
 
 - High-concurrency seat reservation
-- PostgreSQL row-level locking
+- PostgreSQL transactions and row-level locking
+- `SELECT ... FOR UPDATE`
 - Optimistic locking
-- gRPC communication
-- Client-side load balancing
-- Kafka event-driven architecture
+- gRPC service-to-service communication
+- Client-side gRPC round-robin load balancing
+- Apache Kafka event-driven architecture
 - Transactional Outbox Pattern
 - Outbox event claiming with `FOR UPDATE SKIP LOCKED`
 - Inbox / idempotent event processing
+- Booking expiration workflow
 - Docker Compose multi-instance deployment
+- Prometheus metrics
+- Grafana dashboards
 - Unit, integration, and concurrency testing
+- CI/CD with GitHub Actions
 
 ---
 
 ## Architecture
 
 ```text
-                         ┌─────────────────────┐
-                         │       Client        │
-                         └──────────┬──────────┘
-                                    │
-                                    │ REST
-                                    ▼
-                         ┌─────────────────────┐
-                         │   Booking Service   │
-                         │       :8081         │
-                         └───────┬───────┬─────┘
-                                 │       │
-                       gRPC      │       │ gRPC
-                                 │       │
-                    ┌────────────┘       └─────────────┐
-                    │                                  │
-                    ▼                                  ▼
-          ┌───────────────────┐              ┌───────────────────┐
-          │  Event Service 1  │              │   User Service    │
-          │     :50051        │              │      :50051       │
-          └─────────┬─────────┘              └───────────────────┘
-                    │
-          ┌─────────┴─────────┐
-          │   Round Robin     │
-          │   Load Balancing  │
-          └─────────┬─────────┘
-                    │
-        ┌───────────┼───────────┐
-        ▼           ▼           ▼
-┌─────────────┐ ┌─────────────┐ ┌─────────────┐
-│ Event Svc 1 │ │ Event Svc 2 │ │ Event Svc 3 │
-│   Worker    │ │   Worker    │ │   Worker    │
-└──────┬──────┘ └──────┬──────┘ └──────┬──────┘
-       │               │               │
-       └───────────────┼───────────────┘
+                              ┌───────────────────┐
+                              │      Client       │
+                              └─────────┬─────────┘
+                                        │
+                                       REST
+                                        │
+                                        ▼
+                              ┌───────────────────┐
+                              │  Booking Service  │
+                              │      :8081        │
+                              └───────┬─────┬─────┘
+                                      │     │
+                              gRPC    │     │    gRPC
+                                      │     │
+                       ┌──────────────┘     └──────────────┐
+                       │                                   │
+                       ▼                                   ▼
+             ┌───────────────────┐               ┌───────────────────┐
+             │   Event Service    │               │    User Service   │
+             │   round_robin      │               │      :50051       │
+             └─────────┬─────────┘               └───────────────────┘
                        │
-                       ▼
-                ┌──────────────┐
-                │  PostgreSQL  │
-                └──────────────┘
-                       │
-                       │ Outbox
-                       ▼
-                ┌──────────────┐
-                │    Kafka     │
-                └──────────────┘
+             ┌─────────┼─────────┐
+             ▼         ▼         ▼
+       ┌──────────┐ ┌──────────┐ ┌──────────┐
+       │ Event Svc│ │ Event Svc│ │ Event Svc│
+       │    #1    │ │    #2    │ │    #3    │
+       └────┬─────┘ └────┬─────┘ └────┬─────┘
+            │            │            │
+            └────────────┼────────────┘
+                         │
+                         ▼
+                 ┌───────────────┐
+                 │   PostgreSQL  │
+                 └───────┬───────┘
+                         │
+                    Transactional
+                       Outbox
+                         │
+                         ▼
+                 ┌───────────────┐
+                 │     Kafka     │
+                 └───────┬───────┘
+                         │
+                         ▼
+                  Event Consumers
+
+
+        ┌──────────────────────────────────────┐
+        │            Observability             │
+        │                                      │
+        │  Services → Prometheus → Grafana     │
+        └──────────────────────────────────────┘
 ```
 
 ---
 
-## Services
+# Services
 
-### Booking Service
+## Booking Service
 
 Responsible for:
 
 - Booking API
-- Authentication context
+- JWT authentication context
+- Booking workflow
 - Calling Event Service through gRPC
 - Calling User Service through gRPC
-- Handling booking workflow
+- Booking expiration
+- Booking domain events
+- Kafka consumers and producers
+- Booking metrics
 
 Main endpoint:
 
@@ -90,18 +107,21 @@ POST /api/booking/create
 
 ---
 
-### Event Service
+## Event Service
 
 Responsible for:
 
 - Event management
 - Seat reservation
+- Seat state management
 - Concurrency control
-- Transaction management
-- Creating domain events
+- Database transactions
+- Domain events
 - Transactional Outbox
-- Publishing events to Kafka
-- Consuming events through Kafka
+- Kafka publishing
+- Kafka consumers
+- Inbox / processed-event tracking
+- Event and seat metrics
 
 The Event Service is deployed as **3 instances**:
 
@@ -115,12 +135,15 @@ Each instance runs its own Outbox Worker.
 
 ---
 
-### User Service
+## User Service
 
 Responsible for:
 
+- User management
+- User lookup
 - User-related data
-- User lookup through gRPC
+- gRPC communication
+- User metrics
 
 ---
 
@@ -128,9 +151,9 @@ Responsible for:
 
 ## 1. High-Concurrency Seat Reservation
 
-The system is designed to prevent multiple users from successfully reserving the same seat concurrently.
+The system is designed to prevent multiple concurrent requests from successfully reserving the same seat.
 
-The reservation flow uses PostgreSQL row-level locking:
+Seat reservation uses a database transaction with PostgreSQL row-level locking.
 
 ```sql
 SELECT *
@@ -140,37 +163,44 @@ WHERE event_id = ?
 FOR UPDATE;
 ```
 
-The database row is locked while the reservation transaction is executing.
+The seat row is locked while the transaction is executing.
 
 Conceptually:
 
 ```text
-Request A ──────┐
-                │
-                ▼
-          SELECT FOR UPDATE
-                │
-                ▼
-            Lock Seat
-                │
-                ▼
-          Reserve Seat
-                │
-                ▼
-            Commit
-                │
-                ▼
-          Request B gets
-          the updated row
+Request A
+    │
+    ▼
+BEGIN TRANSACTION
+    │
+    ▼
+SELECT FOR UPDATE
+    │
+    ▼
+Lock Seat
+    │
+    ▼
+Check Seat Status
+    │
+    ▼
+Reserve Seat
+    │
+    ▼
+Create Outbox Event
+    │
+    ▼
+COMMIT
 ```
 
-This prevents two concurrent transactions from modifying the same seat at the same time.
+A concurrent request attempting to reserve the same seat must wait until the first transaction completes.
+
+This protects the seat state from concurrent modifications.
 
 ---
 
-## 2. Optimistic Locking
+# 2. Optimistic Locking
 
-Seat records also contain a version field.
+Seat records also use a version field.
 
 Example:
 
@@ -186,15 +216,21 @@ version = 2
 
 The version is used to detect conflicting updates.
 
-This provides an additional concurrency protection mechanism together with PostgreSQL row-level locking.
+The project therefore demonstrates both:
+
+```text
+Pessimistic Locking
+        +
+Optimistic Locking
+```
+
+with database transactions providing the consistency boundary.
 
 ---
 
-## 3. Transactional Outbox Pattern
+# 3. Transactional Outbox Pattern
 
-The system does not publish Kafka events directly inside the business logic after committing the database transaction.
-
-Instead, the business data and outbox event are written in the same database transaction.
+Business state and the corresponding Outbox Event are persisted within the same database transaction.
 
 ```text
 BEGIN TRANSACTION
@@ -221,23 +257,37 @@ Seat update      → committed
 Outbox event     → committed
 ```
 
-This prevents the situation where the database operation succeeds but the event is lost before it can be published.
+The Outbox Worker then publishes the persisted event asynchronously to Kafka.
+
+This separates the database transaction from asynchronous message publishing while ensuring the event is persisted together with the business state.
 
 ---
 
-# Outbox Processing
+# 4. Multi-Instance Outbox Processing
 
-The Event Service runs an Outbox Worker periodically.
+Each Event Service instance runs its own Outbox Worker.
 
-Multiple Event Service instances can run their own workers concurrently.
+Without an event claiming mechanism, multiple workers could read the same unpublished event:
 
-To prevent multiple workers from processing the same event, the worker claims rows using PostgreSQL:
+```text
+Worker 1 ──┐
+           │
+Worker 2 ──┼──> Read Event #101
+           │
+Worker 3 ──┘
+```
+
+The project prevents this using PostgreSQL:
 
 ```sql
 FOR UPDATE SKIP LOCKED
 ```
 
-The state transition is:
+together with a `processing` state.
+
+---
+
+## Outbox State Transition
 
 ```text
 published=false
@@ -248,22 +298,20 @@ processing=false
 published=false
 processing=true
         │
-        │ Kafka publish succeeds
+        │ Publish to Kafka
         ▼
 published=true
 processing=false
 ```
 
-### Claiming Events
-
-The worker selects only events that are not published and not currently being processed:
+The worker selects only events where:
 
 ```sql
 WHERE published = false
   AND processing = false
 ```
 
-Rows are locked using:
+and claims them using:
 
 ```sql
 FOR UPDATE SKIP LOCKED
@@ -277,93 +325,135 @@ processing = true
 
 inside the same database transaction.
 
-This allows multiple workers to safely process different outbox events concurrently.
+This allows multiple workers to process different events concurrently without claiming the same event.
 
-Example:
+---
+
+## Example
 
 ```text
-Worker 1 ──────┐
-               │
-               ▼
-        Claim Event #101
-               │
-        processing=true
-               │
-               ▼
-             Kafka
+Worker 1
+   │
+   ▼
+Claim Event #101
+   │
+processing=true
+   │
+   ▼
+Publish to Kafka
 
 
-Worker 2 ──────┐
-               │
-               ▼
-        SKIP LOCKED
-               │
-               ▼
-        Cannot claim #101
+Worker 2
+   │
+   ▼
+SKIP LOCKED
+   │
+   ▼
+Cannot claim Event #101
 ```
 
 ---
 
-## Publish Failure Handling
+# 5. Outbox Failure Handling
 
 If Kafka publishing fails:
 
 ```text
 processing=true
        │
-       │ Publish failed
+       │ Kafka publish failed
        ▼
 processing=false
 ```
 
-The event becomes available for another processing attempt.
+The event is released so that it can be processed again.
 
 This provides **at-least-once delivery semantics**.
 
 ---
 
-## Crash Window
+# 6. Outbox Crash Window
 
-There is still a possible crash window:
+There is still a possible failure window between Kafka publishing and updating the Outbox record:
 
 ```text
-Claim
-  │
-  ▼
+Claim Event
+    │
+    ▼
 Publish to Kafka
-  │
-  X
+    │
+    X
 Worker crashes
-  │
-  ▼
-MarkPublished was never executed
+    │
+    ▼
+MarkPublished was not executed
 ```
 
-The event may therefore be published again when it is retried.
+The event may therefore be published again during a later retry.
 
-For this reason, consumers should be **idempotent**.
+This is an expected characteristic of an at-least-once Outbox implementation.
 
-The project uses an Inbox / processed-event mechanism to help prevent duplicate event processing.
+Consumers should therefore be idempotent.
 
-A future improvement would be adding a processing lease / timeout to automatically recover events that remain stuck in:
+The Event Service includes an Inbox / processed-event mechanism to prevent already-processed events from being handled repeatedly.
+
+---
+
+# 7. Inbox / Idempotent Event Processing
+
+The Event Service uses a processed-event store to track events that have already been handled.
+
+Conceptually:
 
 ```text
-processing=true
+Kafka Event
+    │
+    ▼
+Check processed_events
+    │
+    ├── Already exists → Ignore
+    │
+    └── Not found
+          │
+          ▼
+      Process Event
+          │
+          ▼
+    Store Event ID
 ```
+
+This helps protect consumers from duplicate event delivery.
+
+---
+
+# 8. Booking Expiration
+
+The Booking Service contains a dedicated expiration worker.
+
+The worker handles bookings that have reached their expiration time and performs the required booking state transition and related event processing.
+
+This allows time-based booking workflows to run asynchronously without requiring an API request to trigger expiration.
 
 ---
 
 # Kafka
 
-Kafka is used for asynchronous event communication.
+Apache Kafka is used for asynchronous event communication between services.
 
-Example domain event:
+The project contains domain events such as:
 
 ```text
+booking.created
+booking.confirmed
+booking.cancelled
+booking.expired
 seat.reserved
+seat.released
 ```
 
-Example payload:
+The exact event flow depends on the workflow between Booking Service and Event Service.
+
+Example event payload:
 
 ```json
 {
@@ -375,7 +465,7 @@ Example payload:
 }
 ```
 
-The event is first stored in the Outbox table and later published by the Outbox Worker.
+The event is persisted to the Outbox table first and published asynchronously by an Outbox Worker.
 
 ---
 
@@ -383,7 +473,7 @@ The event is first stored in the Outbox table and later published by the Outbox 
 
 Booking Service communicates with multiple Event Service instances through gRPC.
 
-The configured addresses are:
+Configured addresses inside Docker:
 
 ```text
 event-service-1:50051
@@ -391,11 +481,10 @@ event-service-2:50051
 event-service-3:50051
 ```
 
-The gRPC client uses a custom static resolver together with:
+The gRPC client uses:
 
-```text
-round_robin
-```
+- Custom static resolver
+- `round_robin` load-balancing policy
 
 Conceptually:
 
@@ -408,13 +497,52 @@ Request 5 → Event Service 2
 ...
 ```
 
-This allows multiple Event Service instances to receive traffic without requiring an external load balancer for this demonstration.
+The project includes an integration test that verifies requests are distributed across multiple Event Service instances.
+
+---
+
+# Observability
+
+The project includes application metrics using **Prometheus** and dashboards using **Grafana**.
+
+## Prometheus
+
+Services expose metrics for areas including:
+
+- HTTP requests
+- Database operations
+- Kafka operations
+- Booking operations
+- Event operations
+
+Prometheus configuration:
+
+```text
+prometheus.yml
+```
+
+---
+
+## Grafana
+
+Grafana dashboards are included for Booking Service and Event Service.
+
+```text
+monitoring/
+└── grafana/
+    ├── dashboards/
+    │   ├── booking.json
+    │   └── event.json
+    └── provisioning/
+        ├── dashboards/
+        └── datasources/
+```
 
 ---
 
 # Docker Compose
 
-The system can be run locally using Docker Compose.
+The local environment uses Docker Compose.
 
 The Event Service is deployed as three instances:
 
@@ -432,7 +560,7 @@ Host port mapping:
 | event-service-2 | `8083` | `50053` |
 | event-service-3 | `8084` | `50054` |
 
-Inside the Docker network, the gRPC port remains:
+Inside the Docker network, each Event Service listens on:
 
 ```text
 50051
@@ -455,11 +583,15 @@ High-Concurrency-Ticket-Booking-System/
 │
 ├── booking-service/
 │   ├── cmd/
+│   ├── configs/
 │   ├── internal/
 │   │   ├── application/
 │   │   ├── domain/
 │   │   ├── infrastructure/
-│   │   └── interface/
+│   │   ├── interface/
+│   │   └── worker/
+│   ├── migrations/
+│   ├── pkg/
 │   ├── test/
 │   └── Dockerfile
 │
@@ -469,24 +601,44 @@ High-Concurrency-Ticket-Booking-System/
 │   ├── internal/
 │   │   ├── application/
 │   │   ├── domain/
+│   │   ├── grpc/
 │   │   ├── infrastructure/
 │   │   ├── interface/
 │   │   └── worker/
+│   ├── migrations/
 │   ├── test/
-│   │   ├── integration/
-│   │   └── unit/
 │   └── Dockerfile
 │
 ├── user-service/
 │   ├── cmd/
+│   ├── configs/
 │   ├── internal/
+│   │   ├── application/
+│   │   ├── domain/
+│   │   ├── grpc/
+│   │   ├── infrastructure/
+│   │   └── interface/
+│   ├── migrations/
+│   ├── test/
 │   └── Dockerfile
 │
 ├── contracts/
-│   └── event/
+│   ├── event/
+│   │   └── v1/
+│   └── user/
 │       └── v1/
 │
+├── monitoring/
+│   └── grafana/
+│
+├── init-db/
+│   └── init.sql
+│
 ├── docker-compose.yml
+├── prometheus.yml
+├── Makefile
+├── command.txt
+├── go.mod
 └── README.md
 ```
 
@@ -510,10 +662,10 @@ High-Concurrency-Ticket-Booking-System/
 
 Concurrency mechanisms:
 
+- Database transactions
 - `SELECT ... FOR UPDATE`
 - `SKIP LOCKED`
 - Optimistic locking
-- Database transactions
 - Unique constraints
 
 ## Messaging
@@ -527,6 +679,11 @@ Concurrency mechanisms:
 - Docker
 - Docker Compose
 
+## Observability
+
+- Prometheus
+- Grafana
+
 ## Testing
 
 - Go testing package
@@ -534,6 +691,10 @@ Concurrency mechanisms:
 - Unit tests
 - Integration tests
 - Concurrent tests
+
+## CI/CD
+
+- GitHub Actions
 
 ---
 
@@ -551,94 +712,13 @@ curl --location 'http://localhost:8081/api/booking/create' \
 }'
 ```
 
-Example response:
-
-```json
-{
-  "message": "booking created successfully"
-}
-```
-
-The exact response depends on the current API implementation.
-
----
-
-# Testing
-
-Run all tests:
-
-```bash
-go test ./...
-```
-
-Run tests with verbose output:
-
-```bash
-go test ./... -v
-```
-
----
-
-## Outbox Concurrency Test
-
-The project includes an integration test that runs two concurrent workers attempting to claim the same outbox event.
-
-Expected result:
-
-```text
-total claimed = 1
-```
-
-This verifies that `FOR UPDATE SKIP LOCKED` prevents multiple workers from claiming the same event.
-
-Example:
-
-```bash
-go test ./test/integration/worker \
-  -run TestOutboxRepository_ClaimUnpublished_Concurrent \
-  -v
-```
-
----
-
-## gRPC Load Balancing Test
-
-The project includes an integration test that starts multiple gRPC servers and verifies that requests are distributed across them.
-
-Example result:
-
-```text
-requests:
-server1=10
-server2=10
-server3=10
-```
-
-This verifies the configured round-robin load balancing.
-
----
-
-## Concurrent Seat Reservation Test
-
-The Event Service also contains concurrent reservation tests to verify that multiple requests attempting to reserve seats concurrently do not violate seat availability constraints.
-
-The tests verify the behavior of:
-
-```text
-Row-level locking
-        +
-Optimistic locking
-        +
-Database transactions
-```
-
 ---
 
 # Running the Project
 
-## 1. Start infrastructure
+## 1. Start the system
 
-From the project root:
+Run from the project root:
 
 ```bash
 docker compose up -d
@@ -661,7 +741,7 @@ docker compose logs -f \
   event-service-3
 ```
 
-The logs include the instance name, for example:
+The logs include the instance name:
 
 ```text
 [event-service-1] gRPC ReserveSeat called
@@ -669,11 +749,11 @@ The logs include the instance name, for example:
 [event-service-3] gRPC ReserveSeat called
 ```
 
-This makes it possible to observe gRPC request distribution across instances.
+This makes it possible to observe round-robin request distribution.
 
 ---
 
-## 3. Test Booking API
+## 3. Test the Booking API
 
 ```bash
 curl --location 'http://localhost:8081/api/booking/create' \
@@ -689,7 +769,7 @@ curl --location 'http://localhost:8081/api/booking/create' \
 
 # Concurrent Request Example
 
-To simulate multiple booking requests:
+To simulate concurrent booking requests:
 
 ```bash
 for seat in 15 16 17 18 19 20 21 22 23 24; do
@@ -706,13 +786,14 @@ done
 wait
 ```
 
-The requests run concurrently and can be used to observe:
+This can be used to observe:
 
 - gRPC load balancing
-- concurrent seat reservation
-- database locking
-- outbox creation
+- Concurrent seat reservation
+- PostgreSQL locking
+- Outbox creation
 - Kafka publishing
+- Application metrics
 
 ---
 
@@ -741,7 +822,7 @@ ORDER BY id DESC
 LIMIT 20;
 ```
 
-Successfully processed events should eventually look like:
+Successfully processed events should eventually reach:
 
 ```text
 published = true
@@ -751,100 +832,205 @@ published_at != NULL
 
 ---
 
+# Testing
+
+Run all Go tests:
+
+```bash
+go test ./...
+```
+
+Run tests with verbose output:
+
+```bash
+go test ./... -v
+```
+
+---
+
+## Outbox Concurrency Test
+
+The Event Service includes an integration test where two workers concurrently attempt to claim the same Outbox event.
+
+Example:
+
+```bash
+go test ./test/integration/worker \
+  -run TestOutboxRepository_ClaimUnpublished_Concurrent \
+  -v
+```
+
+Expected behavior:
+
+```text
+total claimed = 1
+```
+
+This verifies that concurrent workers cannot claim the same event.
+
+---
+
+## gRPC Load Balancing Test
+
+The Booking Service includes an integration test that starts multiple gRPC servers and verifies request distribution.
+
+Example result:
+
+```text
+requests:
+server1=10
+server2=10
+server3=10
+```
+
+This verifies the configured round-robin load balancing.
+
+---
+
+## Concurrent Seat Reservation Test
+
+The Event Service includes integration tests for concurrent seat reservation.
+
+The tests cover the interaction between:
+
+```text
+Row-level locking
+        +
+Optimistic locking
+        +
+Database transactions
+```
+
+to ensure concurrent reservation requests do not violate seat availability.
+
+---
+
+# CI/CD
+
+The project uses **GitHub Actions** for CI/CD.
+
+The pipeline automatically validates changes through the configured workflow when code is pushed or submitted through pull requests.
+
+The CI/CD process includes automated project validation such as:
+
+```text
+Push / Pull Request
+        │
+        ▼
+   GitHub Actions
+        │
+        ├── Build
+        ├── Test
+        └── Validation
+```
+
+---
+
 # Design Goals
 
-This project was built to demonstrate practical backend engineering rather than simply implementing CRUD APIs.
+This project focuses on practical backend engineering rather than simply implementing CRUD APIs.
 
-The main goals are:
+## Concurrency
 
-### Concurrency
+Prevent race conditions when multiple requests attempt to reserve the same seat.
 
-Prevent race conditions when multiple requests attempt to reserve seats simultaneously.
+## Reliability
 
-### Reliability
+Persist domain events using the Transactional Outbox Pattern before asynchronous Kafka publishing.
 
-Persist events using the Outbox Pattern before publishing them asynchronously.
-
-### Scalability
+## Scalability
 
 Run multiple Event Service instances and distribute gRPC requests using client-side round-robin load balancing.
 
-### Consistency
+## Consistency
 
-Use database transactions to keep business state and outbox state consistent.
+Use database transactions to keep business state and Outbox state consistent.
 
-### Idempotency
+## Idempotency
 
-Use Inbox / processed-event tracking to handle duplicate event delivery safely.
+Use Inbox / processed-event tracking to safely handle duplicate event delivery.
 
-### Testability
+## Observability
 
-Separate domain logic, application logic, infrastructure, and interfaces so that components can be tested independently.
+Expose application metrics through Prometheus and visualize them using Grafana.
+
+## Testability
+
+Separate domain, application, infrastructure, interface, and worker responsibilities so that components can be tested independently.
 
 ---
 
 # Current Limitations
 
-This project intentionally focuses on backend concurrency and distributed-system fundamentals.
+The project currently has the following limitations:
 
-Current limitations include:
-
+- Outbox processing does not yet have automatic stale-processing recovery
+- A worker crash after Kafka publish but before `MarkPublished` can result in duplicate event publication
+- Kafka delivery therefore follows at-least-once semantics
+- No distributed tracing / OpenTelemetry yet
 - No Kubernetes deployment yet
-- No distributed tracing
-- No dedicated monitoring stack in the deployment
-- Outbox processing does not yet have an automatic stale-processing recovery mechanism
-- Kafka delivery follows at-least-once semantics
-- External production-grade load balancer is not included
-- Authentication is simplified for portfolio demonstration
+- No external production-grade load balancer is required for the local Docker Compose demonstration
 
 ---
 
 # Future Improvements
 
-Potential future improvements:
+Potential future improvements include:
 
 - Add `processing_at` / lease-based recovery for stuck Outbox events
 - Add Dead Letter Queue (DLQ)
 - Add Kafka retry topics
-- Add Prometheus metrics
-- Add Grafana dashboards
 - Add OpenTelemetry distributed tracing
 - Add Kubernetes deployment
 - Add horizontal autoscaling
-- Add dedicated API Gateway
+- Add API Gateway
 - Add automated load testing
-- Add CI/CD pipeline
+- Improve production deployment and security configuration
 
 ---
 
 # What This Project Demonstrates
 
-The project demonstrates practical implementation of:
-
 ```text
 Go Backend
-   │
-   ├── Clean Architecture
-   ├── DDD concepts
-   ├── REST
-   ├── gRPC
-   ├── Client-side Load Balancing
-   │
-   ├── PostgreSQL
-   │   ├── Transactions
-   │   ├── Row-level Locking
-   │   ├── SELECT FOR UPDATE
-   │   ├── SKIP LOCKED
-   │   └── Optimistic Locking
-   │
-   ├── Kafka
-   │   ├── Event-driven Architecture
-   │   ├── Transactional Outbox
-   │   └── Inbox / Idempotency
-   │
-   ├── Docker Compose
-   │
-   └── Unit / Integration / Concurrency Tests
+│
+├── Clean Architecture
+├── DDD Concepts
+├── REST API
+├── gRPC
+├── Client-side Load Balancing
+│
+├── PostgreSQL
+│   ├── Transactions
+│   ├── Row-level Locking
+│   ├── SELECT FOR UPDATE
+│   ├── SKIP LOCKED
+│   └── Optimistic Locking
+│
+├── Apache Kafka
+│   ├── Event-driven Architecture
+│   ├── Transactional Outbox
+│   ├── Inbox / Idempotency
+│   └── Asynchronous Processing
+│
+├── Distributed Services
+│   ├── Booking Service
+│   ├── Event Service
+│   └── User Service
+│
+├── Observability
+│   ├── Prometheus
+│   └── Grafana
+│
+├── Infrastructure
+│   ├── Docker
+│   └── Docker Compose
+│
+└── Engineering Practices
+    ├── Unit Testing
+    ├── Integration Testing
+    ├── Concurrency Testing
+    └── CI/CD
 ```
 
-The main focus is demonstrating how a Go backend can be designed to handle **concurrent requests, distributed service communication, and reliable asynchronous event processing**.
+The main focus of this project is demonstrating how a Go backend can handle **concurrent requests, distributed service communication, reliable asynchronous event processing, and observable multi-instance service deployment**.
