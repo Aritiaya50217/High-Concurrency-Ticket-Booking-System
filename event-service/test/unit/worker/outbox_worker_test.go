@@ -26,7 +26,7 @@ func TestOutboxWorker_Process_Success(t *testing.T) {
 		},
 	}
 
-	repo.On("GetUnpublished", mock.Anything, 100).Return(events, nil)
+	repo.On("ClaimUnpublished", mock.Anything, 100).Return(events, nil)
 	producer.On("Publish", mock.Anything, "seat.reserved", []byte(`{"seat_id":1}`)).Return(nil)
 	repo.On("MarkPublished", mock.Anything, uint(1)).Return(nil)
 
@@ -53,10 +53,12 @@ func TestOutboxWorker_Process_PublishFailed(t *testing.T) {
 		},
 	}
 
-	repo.On("GetUnpublished", mock.Anything, 100).Return(events, nil)
+	repo.On("ClaimUnpublished", mock.Anything, 100).Return(events, nil)
 
 	producer.On("Publish", mock.Anything, "seat.reserved", []byte(`{"seat_id":1}`)).Return(errors.New("kafka unavailable"))
 
+	repo.On("Release", mock.Anything, uint(1)).Return(nil)
+	
 	w := worker.NewOutboxWorker(repo, producer)
 
 	err := w.Process(context.Background())
@@ -72,7 +74,7 @@ func TestOutboxWorker_Process_GetUnpublishedFailed(t *testing.T) {
 	repo := new(mocks.MockOutboxRepository)
 	producer := new(mocks.MockEventProducer)
 
-	repo.On("GetUnpublished", mock.Anything, 100).Return(nil, errors.New("database unavailable"))
+	repo.On("ClaimUnpublished", mock.Anything, 100).Return(nil, errors.New("database unavailable"))
 
 	w := worker.NewOutboxWorker(repo, producer)
 
@@ -88,7 +90,7 @@ func TestOutboxWorker_Run(t *testing.T) {
 	repo := new(mocks.MockOutboxRepository)
 	producer := new(mocks.MockEventProducer)
 
-	repo.On("GetUnpublished", mock.Anything, 100).Return([]*repository.OutboxEvent{}, nil)
+	repo.On("ClaimUnpublished", mock.Anything, 100).Return([]*repository.OutboxEvent{}, nil)
 	w := worker.NewOutboxWorker(repo, producer)
 
 	ctx, cancel := context.WithCancel(context.Background())

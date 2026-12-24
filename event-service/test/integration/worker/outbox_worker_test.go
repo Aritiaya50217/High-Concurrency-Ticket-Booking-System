@@ -2,6 +2,7 @@ package worker_test
 
 import (
 	"context"
+	"sync"
 	"testing"
 
 	"github.com/Aritiaya50217/High-Concurrency-Ticket-Booking-System/event-service/internal/domain/repository"
@@ -70,4 +71,78 @@ func TestOutboxWorker_process_Integration(t *testing.T) {
 	require.NotNil(t, result.PublishedAt)
 
 	producer.AssertExpectations(t)
+}
+
+func TestOutboxRepository_ClaimUnpublished_Concurrent(t *testing.T) {
+	cfg := &config.Config{}
+
+	cfg.Database.Host = "localhost"
+	cfg.Database.Port = 5433
+	cfg.Database.User = "admin"
+	cfg.Database.Password = "password123!"
+	cfg.Database.Name = "event_db"
+	cfg.Database.SSLMode = "disable"
+
+	db, err := database.NewPostgresDB(cfg)
+	require.NoError(t, err)
+
+	require.NoError(t, db.Exec("DELETE FROM outbox_events").Error)
+
+	repo1 := infraRepo.NewOutboxRepository(db)
+	repo2 := infraRepo.NewOutboxRepository(db)
+
+	event := &repository.OutboxEvent{
+		EventID:   "concurrent-claim-test",
+		EventType: "seat.reserved",
+		Payload:   `{"seat_id":1}`,
+	}
+
+	require.NoError(t, repo1.Create(context.Background(), event))
+
+	var wg sync.WaitGroup
+	results := make(chan []*repository.OutboxEvent, 2)
+	errors := make(chan error, 2)
+
+	wg.Add(2)
+
+	go func() {
+		defer wg.Done()
+
+		events, err := repo1.ClaimUnpublished(context.Background(), 1)
+		if err != nil {
+			errors <- err
+			return
+		}
+
+		results <- events
+	}()
+
+	go func() {
+		defer wg.Done()
+
+		events, err := repo2.ClaimUnpublished(context.Background(), 1)
+		if err != nil {
+			errors <- err
+			return
+		}
+
+		results <- events
+	}()
+
+	wg.Wait()
+
+	close(results)
+	close(errors)
+
+	for err := range errors {
+		require.NoError(t, err)
+	}
+
+	totalClaimed := 0
+
+	for events := range results {
+		totalClaimed += len(events)
+	}
+
+	require.Equal(t, 1, totalClaimed)
 }

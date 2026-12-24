@@ -8,6 +8,7 @@ type OutboxModel struct {
 	EventType   string `gorm:"not null"`
 	Payload     string `gorm:"type:text;not null"`
 	Published   bool   `gorm:"not null;default:false"`
+	Processing  bool   `gorm:"not null;default:false"`
 	CreatedAt   time.Time
 	PublishedAt *time.Time
 }

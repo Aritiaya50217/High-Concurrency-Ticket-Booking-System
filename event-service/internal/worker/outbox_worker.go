@@ -18,7 +18,7 @@ func NewOutboxWorker(repo domainRepo.OutboxRepository, producer domainRepo.Event
 }
 
 func (w *OutboxWorker) Process(ctx context.Context) error {
-	events, err := w.repo.GetUnpublished(ctx, 100)
+	events, err := w.repo.ClaimUnpublished(ctx, 100)
 	if err != nil {
 		return err
 	}
@@ -30,6 +30,14 @@ func (w *OutboxWorker) Process(ctx context.Context) error {
 				"outbox publish failed: event_id=%d error=%v",
 				event.ID,
 				err)
+			if releaseErr := w.repo.Release(ctx, event.ID); releaseErr != nil {
+				log.Printf(
+					"outbox release failed: event_id=%d error=%v",
+					event.ID,
+					releaseErr,
+				)
+			}
+
 			continue
 		}
 		if err := w.repo.MarkPublished(ctx, event.ID); err != nil {

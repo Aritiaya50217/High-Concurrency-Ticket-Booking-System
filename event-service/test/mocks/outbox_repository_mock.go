@@ -15,10 +15,12 @@ func (m *MockOutboxRepository) Create(ctx context.Context, event *repository.Out
 	args := m.Called(ctx, event)
 	return args.Error(0)
 }
-func (m *MockOutboxRepository) GetUnpublished(ctx context.Context, limit int) ([]*repository.OutboxEvent, error) {
+
+func (m *MockOutboxRepository) ClaimUnpublished(ctx context.Context, limit int) ([]*repository.OutboxEvent, error) {
 	args := m.Called(ctx, limit)
 
 	var events []*repository.OutboxEvent
+
 	if args.Get(0) != nil {
 		events = args.Get(0).([]*repository.OutboxEvent)
 	}
@@ -27,6 +29,11 @@ func (m *MockOutboxRepository) GetUnpublished(ctx context.Context, limit int) ([
 }
 
 func (m *MockOutboxRepository) MarkPublished(ctx context.Context, id uint) error {
+	args := m.Called(ctx, id)
+	return args.Error(0)
+}
+
+func (m *MockOutboxRepository) Release(ctx context.Context, id uint) error {
 	args := m.Called(ctx, id)
 	return args.Error(0)
 }
