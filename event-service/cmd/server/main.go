@@ -83,7 +83,7 @@ func main() {
 	eventUsecase := usecase.NewEventUsecase(eventRepo, inboxRepo, eventProducerRepo)
 
 	// gRPC
-	eventGRPCServer := eventgrpc.NewEventServer(eventUsecase)
+	eventGRPCServer := eventgrpc.NewEventServer(eventUsecase, cfg.App.Name)
 
 	eventHandler := handler.NewEventHandler(eventUsecase, seatUsecase)
 
@@ -103,7 +103,7 @@ func main() {
 	log.Println("Kafka consumer started")
 
 	// gRPC listener
-	grpcListener, err := net.Listen("tcp", ":50051")
+	grpcListener, err := net.Listen("tcp", fmt.Sprintf(":%d", cfg.GRPC.Port))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func main() {
 	eventpb.RegisterEventServiceServer(grpcServer, eventGRPCServer)
 
 	go func() {
-		log.Println("Event gRPC server running on :50051")
+		log.Printf("Event gRPC server running on :%d", cfg.GRPC.Port)
 		if err := grpcServer.Serve(grpcListener); err != nil {
 			log.Fatal(err)
 		}

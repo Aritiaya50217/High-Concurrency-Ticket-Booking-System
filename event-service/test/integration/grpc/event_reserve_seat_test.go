@@ -45,7 +45,7 @@ func TestReserveSeatGRPCSuccess(t *testing.T) {
 
 	u := usecase.NewEventUsecase(repo, nil, producer)
 
-	server := eventgrpc.NewEventServer(u)
+	server := eventgrpc.NewEventServer(u, "test-event-service")
 
 	listener := bufconn.Listen(bufSize)
 
@@ -116,7 +116,7 @@ func TestReserveSeatGRPCInvalidArgument(t *testing.T) {
 	producer := new(mocks.MockEventProducer)
 
 	u := usecase.NewEventUsecase(repo, nil, producer)
-	server := eventgrpc.NewEventServer(u)
+	server := eventgrpc.NewEventServer(u, "test-event-service")
 
 	listener := bufconn.Listen(bufSize)
 	grpcServer := grpc.NewServer()
@@ -178,7 +178,7 @@ func TestReserveSeatGRPCSeatAlreadyReserved(t *testing.T) {
 	producer := new(mocks.MockEventProducer)
 
 	u := usecase.NewEventUsecase(repo, nil, producer)
-	server := eventgrpc.NewEventServer(u)
+	server := eventgrpc.NewEventServer(u, "test-event-service")
 
 	listener := bufconn.Listen(bufSize)
 	grpcServer := grpc.NewServer()
@@ -232,7 +232,7 @@ func TestReserveSeatGRPCConcurrent(t *testing.T) {
 
 	repo := infraRepo.NewEventRepository(db)
 	u := usecase.NewEventUsecase(repo, nil, nil)
-	server := eventgrpc.NewEventServer(u)
+	server := eventgrpc.NewEventServer(u, "test-event-service")
 
 	listener := bufconn.Listen(bufSize)
 	grpcServer := grpc.NewServer()

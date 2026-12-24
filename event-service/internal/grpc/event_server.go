@@ -13,11 +13,13 @@ import (
 type EventServer struct {
 	eventpb.UnimplementedEventServiceServer
 	eventUsecase *usecase.EventUsecase
+	appName      string
 }
 
-func NewEventServer(eventUsecase *usecase.EventUsecase) *EventServer {
+func NewEventServer(eventUsecase *usecase.EventUsecase, appName string) *EventServer {
 	return &EventServer{
 		eventUsecase: eventUsecase,
+		appName:      appName,
 	}
 }
 
@@ -34,13 +36,14 @@ func (s *EventServer) ReserveSeat(ctx context.Context, req *eventpb.ReserveSeatR
 	if req.UserId == 0 {
 		return nil, status.Error(codes.InvalidArgument, "user_id is required")
 	}
-	
+
 	eventID := uint(req.EventId)
 	seatID := uint(req.SeatId)
 	userID := uint(req.UserId)
 
 	log.Printf(
-		"gRPC ReserveSeat called: event_id=%d seat_id=%d user_id=%d",
+		"[%s] gRPC ReserveSeat called: event_id=%d seat_id=%d user_id=%d",
+		s.appName,
 		req.EventId,
 		req.SeatId,
 		req.UserId,

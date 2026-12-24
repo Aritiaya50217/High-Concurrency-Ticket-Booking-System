@@ -3,10 +3,12 @@ package grpc
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	eventpb "github.com/Aritiaya50217/High-Concurrency-Ticket-Booking-System/contracts/event/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/resolver"
 )
 
 type EventServiceClient struct {
@@ -14,8 +16,54 @@ type EventServiceClient struct {
 	conn   *grpc.ClientConn
 }
 
+type staticResolverBuilder struct {
+	addrs []string
+}
+
+func (b *staticResolverBuilder) Scheme() string {
+	return "event-static"
+}
+
+func (b *staticResolverBuilder) Build(target resolver.Target, cc resolver.ClientConn, opts resolver.BuildOptions) (resolver.Resolver, error) {
+	addresses := make([]resolver.Address, 0, len(b.addrs))
+
+	for _, addr := range b.addrs {
+		addresses = append(addresses, resolver.Address{
+			Addr: addr,
+		})
+	}
+	cc.UpdateState(resolver.State{
+		Addresses: addresses,
+	})
+
+	return &staticResolver{}, nil
+}
+
+type staticResolver struct{}
+
+func (*staticResolver) ResolveNow(resolver.ResolveNowOptions) {}
+
+func (*staticResolver) Close() {}
+
 func NewEventServiceClient(addr string) (*EventServiceClient, error) {
-	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	addrs := strings.Split(addr, ",")
+
+	for i := range addrs {
+		addrs[i] = strings.TrimSpace(addrs[i])
+
+		if addrs[i] == "" {
+			return nil, fmt.Errorf("event service address is empty")
+		}
+	}
+
+	builder := &staticResolverBuilder{addrs: addrs}
+
+	conn, err := grpc.NewClient(builder.Scheme()+":///event-service",
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithResolvers(builder),
+		grpc.WithDefaultServiceConfig(
+			`{"loadBalancingPolicy":"round_robin"}`,
+		))
 	if err != nil {
 		return nil, err
 	}

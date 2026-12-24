@@ -12,7 +12,7 @@ import (
 )
 
 func TestEventServer_ReserveSeat_InvalidEventID(t *testing.T) {
-	server := grpcserver.NewEventServer(nil)
+	server := grpcserver.NewEventServer(nil, "test-event-service")
 
 	_, err := server.ReserveSeat(context.Background(), &eventpb.ReserveSeatRequest{
 		EventId: 0,
@@ -23,9 +23,8 @@ func TestEventServer_ReserveSeat_InvalidEventID(t *testing.T) {
 	assert.Equal(t, codes.InvalidArgument, status.Code(err))
 }
 
-
 func TestEventServer_ReserveSeat_InvalidSeatID(t *testing.T) {
-	server := grpcserver.NewEventServer(nil)
+	server := grpcserver.NewEventServer(nil,"test-event-service")
 
 	_, err := server.ReserveSeat(context.Background(), &eventpb.ReserveSeatRequest{
 		EventId: 1,
@@ -37,7 +36,7 @@ func TestEventServer_ReserveSeat_InvalidSeatID(t *testing.T) {
 }
 
 func TestEventServer_ReserveSeat_InvalidUserID(t *testing.T) {
-	server := grpcserver.NewEventServer(nil)
+	server := grpcserver.NewEventServer(nil,"test-event-service")
 
 	_, err := server.ReserveSeat(context.Background(), &eventpb.ReserveSeatRequest{
 		EventId: 1,
