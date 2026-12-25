@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Aritiaya50217/High-Concurrency-Ticket-Booking-System/event-service/internal/domain/repository"
 	"github.com/Aritiaya50217/High-Concurrency-Ticket-Booking-System/event-service/internal/infrastructure/config"
@@ -145,4 +146,115 @@ func TestOutboxRepository_ClaimUnpublished_Concurrent(t *testing.T) {
 	}
 
 	require.Equal(t, 1, totalClaimed)
+}
+
+func TestOutboxRepository_ClaimUnpublished_SetsProcessingAt(t *testing.T) {
+	cfg := &config.Config{}
+
+	cfg.Database.Host = "localhost"
+	cfg.Database.Port = 5433
+	cfg.Database.User = "admin"
+	cfg.Database.Password = "password123!"
+	cfg.Database.Name = "event_db"
+	cfg.Database.SSLMode = "disable"
+
+	db, err := database.NewPostgresDB(cfg)
+	require.NoError(t, err)
+
+	require.NoError(t, db.Exec("DELETE FROM outbox_events").Error)
+
+	repo := infraRepo.NewOutboxRepository(db)
+
+	event := &repository.OutboxEvent{
+		EventID:   "processing-at-test",
+		EventType: "seat.reserved",
+		Payload:   `{"seat_id":1}`,
+	}
+
+	require.NoError(t, repo.Create(context.Background(), event))
+
+	beforeClaim := time.Now()
+
+	events, err := repo.ClaimUnpublished(context.Background(), 1)
+	require.NoError(t, err)
+
+	afterClaim := time.Now()
+
+	require.Len(t, events, 1)
+	require.Equal(t, event.ID, events[0].ID)
+
+	var result struct {
+		Processing   bool
+		ProcessingAt *time.Time
+	}
+
+	err = db.Table("outbox_events").Select("processing", "processing_at").
+		Where("id = ?", event.ID).Scan(&result).Error
+
+	require.NoError(t, err)
+	require.True(t, result.Processing)
+	require.NotNil(t, result.ProcessingAt)
+
+	require.False(t, result.ProcessingAt.Before(beforeClaim))
+	require.False(t, result.ProcessingAt.After(afterClaim))
+}
+
+func TestOutboxRepository_ClaimUnpublished_RecoversStaleProcessing(t *testing.T) {
+	cfg := &config.Config{}
+
+	cfg.Database.Host = "localhost"
+	cfg.Database.Port = 5433
+	cfg.Database.User = "admin"
+	cfg.Database.Password = "password123!"
+	cfg.Database.Name = "event_db"
+	cfg.Database.SSLMode = "disable"
+
+	db, err := database.NewPostgresDB(cfg)
+	require.NoError(t, err)
+
+	require.NoError(t, db.Exec("DELETE FROM outbox_events").Error)
+
+	repo := infraRepo.NewOutboxRepository(db)
+
+	event := &repository.OutboxEvent{
+		EventID:   "stale-processing-test",
+		EventType: "seat.reserved",
+		Payload:   `{"seat_id":1}`,
+	}
+
+	require.NoError(t, repo.Create(context.Background(), event))
+
+	staleTime := time.Now().Add(-10 * time.Minute)
+
+	result := db.Model(&struct{}{}).
+		Table("outbox_events").
+		Where("id = ?", event.ID).
+		Updates(map[string]interface{}{
+			"processing":    true,
+			"processing_at": staleTime,
+		})
+
+	require.NoError(t, result.Error)
+	require.Equal(t, int64(1), result.RowsAffected)
+
+	events, err := repo.ClaimUnpublished(context.Background(), 1)
+	require.NoError(t, err)
+
+	require.Len(t, events, 1)
+	require.Equal(t, event.ID, events[0].ID)
+
+	var state struct {
+		Processing   bool
+		ProcessingAt *time.Time
+	}
+
+	err = db.Table("outbox_events").
+		Select("processing", "processing_at").
+		Where("id = ?", event.ID).
+		Scan(&state).Error
+
+	require.NoError(t, err)
+	require.True(t, state.Processing)
+	require.NotNil(t, state.ProcessingAt)
+	require.True(t, state.ProcessingAt.After(staleTime))
 }

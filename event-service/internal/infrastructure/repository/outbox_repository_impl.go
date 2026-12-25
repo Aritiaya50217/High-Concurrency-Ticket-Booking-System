@@ -77,7 +77,11 @@ func (r *outboxRepository) MarkPublished(ctx context.Context, id uint) error {
 
 func (r *outboxRepository) Release(ctx context.Context, id uint) error {
 	result := r.db.WithContext(ctx).Model(&model.OutboxModel{}).Where("id = ? AND processing = ?", id, true).
-		Update("processing", false)
+		Updates(map[string]interface{}{
+			"processing":    false,
+			"processing_at": nil,
+		})
+
 	if result.Error != nil {
 		return result.Error
 	}
@@ -92,13 +96,17 @@ func (r *outboxRepository) ClaimUnpublished(ctx context.Context, limit int) ([]*
 	var models []model.OutboxModel
 
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		staleBefore := time.Now().Add(-5 * time.Minute)
+
 		err := tx.Clauses(clause.Locking{
 			Strength: "UPDATE",
 			Options:  "SKIP LOCKED",
 		}).
 			Where(
-				"published = ? AND processing = ?",
-				false, false,
+				"published = ? AND (processing = ? OR processing_at < ?)",
+				false,
+				false,
+				staleBefore,
 			).
 			Order("id ASC").
 			Limit(limit).
@@ -117,7 +125,13 @@ func (r *outboxRepository) ClaimUnpublished(ctx context.Context, limit int) ([]*
 		for _, item := range models {
 			ids = append(ids, item.ID)
 		}
-		return tx.Model(&model.OutboxModel{}).Where("id IN ?", ids).Update("processing", true).Error
+
+		return tx.Model(&model.OutboxModel{}).
+			Where("id IN ?", ids).
+			Updates(map[string]interface{}{
+				"processing":    true,
+				"processing_at": time.Now(),
+			}).Error
 	})
 
 	if err != nil {
