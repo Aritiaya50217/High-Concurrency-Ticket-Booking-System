@@ -60,9 +60,10 @@ func (r *outboxRepository) MarkPublished(ctx context.Context, id uint) error {
 	now := time.Now()
 
 	result := r.db.WithContext(ctx).Model(&model.OutboxModel{}).Where("id = ? AND published = ? AND processing = ?", id, false, true).Updates(map[string]interface{}{
-		"published":    true,
-		"processing":   false,
-		"published_at": now,
+		"published":     true,
+		"processing":    false,
+		"processing_at": nil,
+		"published_at":  now,
 	})
 
 	if result.Error != nil {

@@ -258,3 +258,199 @@ func TestOutboxRepository_ClaimUnpublished_RecoversStaleProcessing(t *testing.T)
 	require.NotNil(t, state.ProcessingAt)
 	require.True(t, state.ProcessingAt.After(staleTime))
 }
+
+func TestOutboxRepository_Release_ClearsProcessingAt(t *testing.T) {
+	cfg := &config.Config{}
+
+	cfg.Database.Host = "localhost"
+	cfg.Database.Port = 5433
+	cfg.Database.User = "admin"
+	cfg.Database.Password = "password123!"
+	cfg.Database.Name = "event_db"
+	cfg.Database.SSLMode = "disable"
+
+	db, err := database.NewPostgresDB(cfg)
+	require.NoError(t, err)
+
+	require.NoError(t, db.Exec("DELETE FROM outbox_events").Error)
+
+	repo := infraRepo.NewOutboxRepository(db)
+
+	event := &repository.OutboxEvent{
+		EventID:   "release-processing-at-test",
+		EventType: "seat.reserved",
+		Payload:   `{"seat_id":1}`,
+	}
+
+	require.NoError(t, repo.Create(context.Background(), event))
+
+	processingTime := time.Now().Add(-1 * time.Minute)
+
+	result := db.Table("outbox_events").
+		Where("id = ?", event.ID).
+		Updates(map[string]interface{}{
+			"processing":    true,
+			"processing_at": processingTime,
+		})
+
+	require.NoError(t, result.Error)
+	require.Equal(t, int64(1), result.RowsAffected)
+
+	err = repo.Release(context.Background(), event.ID)
+
+	require.NoError(t, err)
+
+	var state struct {
+		Processing   bool
+		ProcessingAt *time.Time
+	}
+
+	err = db.Table("outbox_events").
+		Select("processing", "processing_at").
+		Where("id = ?", event.ID).
+		Scan(&state).Error
+
+	require.NoError(t, err)
+
+	t.Logf(
+		"release result: processing=%v processing_at=%v",
+		state.Processing,
+		state.ProcessingAt,
+	)
+
+	require.False(t, state.Processing)
+	require.Nil(t, state.ProcessingAt)
+}
+
+func TestOutboxRepository_MarkPublished_ClearProcessingAt(t *testing.T) {
+	cfg := &config.Config{}
+
+	cfg.Database.Host = "localhost"
+	cfg.Database.Port = 5433
+	cfg.Database.User = "admin"
+	cfg.Database.Password = "password123!"
+	cfg.Database.Name = "event_db"
+	cfg.Database.SSLMode = "disable"
+
+	db, err := database.NewPostgresDB(cfg)
+	require.NoError(t, err)
+
+	require.NoError(t, db.Exec("DELETE FROM outbox_events").Error)
+
+	repo := infraRepo.NewOutboxRepository(db)
+
+	event := &repository.OutboxEvent{
+		EventID:   "mark-published-processing-at-test",
+		EventType: "seat.reserved",
+		Payload:   `{"seat_id":1}`,
+	}
+
+	require.NoError(t, repo.Create(context.Background(), event))
+
+	processingTime := time.Now().Add(-1 * time.Minute)
+
+	result := db.Table("outbox_events").
+		Where("id = ?", event.ID).
+		Updates(map[string]interface{}{
+			"processing":    true,
+			"processing_at": processingTime,
+		})
+
+	require.NoError(t, result.Error)
+	require.Equal(t, int64(1), result.RowsAffected)
+
+	err = repo.MarkPublished(context.Background(), event.ID)
+	require.NoError(t, err)
+
+	var state struct {
+		Published    bool
+		Processing   bool
+		ProcessingAt *time.Time
+		PublishedAt  *time.Time
+	}
+
+	err = db.Table("outbox_events").
+		Select(
+			"published",
+			"processing",
+			"processing_at",
+			"published_at",
+		).
+		Where("id = ?", event.ID).
+		Scan(&state).Error
+
+	require.NoError(t, err)
+
+	t.Logf(
+		"mark published result: published=%v processing=%v processing_at=%v published_at=%v",
+		state.Published,
+		state.Processing,
+		state.ProcessingAt,
+		state.PublishedAt,
+	)
+
+	require.True(t, state.Published)
+	require.False(t, state.Processing)
+	require.Nil(t, state.ProcessingAt)
+	require.NotNil(t, state.PublishedAt)
+}
+
+func TestOutboxRepository_ClaimUnpublished_DoesNotRecoverRecentProcessing(t *testing.T) {
+	cfg := &config.Config{}
+
+	cfg.Database.Host = "localhost"
+	cfg.Database.Port = 5433
+	cfg.Database.User = "admin"
+	cfg.Database.Password = "password123!"
+	cfg.Database.Name = "event_db"
+	cfg.Database.SSLMode = "disable"
+
+	db, err := database.NewPostgresDB(cfg)
+	require.NoError(t, err)
+
+	require.NoError(t, db.Exec("DELETE FROM outbox_events").Error)
+
+	repo := infraRepo.NewOutboxRepository(db)
+
+	event := &repository.OutboxEvent{
+		EventID:   "recent-processing-test",
+		EventType: "seat.reserved",
+		Payload:   `{"seat_id":1}`,
+	}
+
+	require.NoError(t, repo.Create(context.Background(), event))
+
+	recentTime := time.Now().Add(-1 * time.Minute)
+
+	result := db.Table("outbox_events").
+		Where("id = ?", event.ID).
+		Updates(map[string]interface{}{
+			"processing":    true,
+			"processing_at": recentTime,
+		})
+
+	require.NoError(t, result.Error)
+	require.Equal(t, int64(1), result.RowsAffected)
+
+	events, err := repo.ClaimUnpublished(context.Background(), 1)
+	require.NoError(t, err)
+
+	require.Len(t, events, 0)
+
+	var state struct {
+		Published    bool
+		Processing   bool
+		ProcessingAt *time.Time
+	}
+
+	err = db.Table("outbox_events").
+		Select("published", "processing", "processing_at").
+		Where("id = ?", event.ID).
+		Scan(&state).Error
+
+	require.NoError(t, err)
+
+	require.False(t, state.Published)
+	require.True(t, state.Processing)
+	require.NotNil(t, state.ProcessingAt)
+}
