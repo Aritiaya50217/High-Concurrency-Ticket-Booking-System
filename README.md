@@ -13,6 +13,7 @@ The project focuses on practical backend engineering concepts including:
 - Apache Kafka event-driven architecture
 - Transactional Outbox Pattern
 - Outbox event claiming with `FOR UPDATE SKIP LOCKED`
+- Outbox stale-processing recovery
 - Inbox / idempotent event processing
 - Booking expiration workflow
 - Docker Compose multi-instance deployment
@@ -23,7 +24,7 @@ The project focuses on practical backend engineering concepts including:
 
 ---
 
-## Architecture
+# Architecture
 
 ```text
                               ┌───────────────────┐
@@ -48,30 +49,30 @@ The project focuses on practical backend engineering concepts including:
              │   round_robin      │               │      :50051       │
              └─────────┬─────────┘               └───────────────────┘
                        │
-             ┌─────────┼─────────┐
-             ▼         ▼         ▼
-       ┌──────────┐ ┌──────────┐ ┌──────────┐
-       │ Event Svc│ │ Event Svc│ │ Event Svc│
-       │    #1    │ │    #2    │ │    #3    │
-       └────┬─────┘ └────┬─────┘ └────┬─────┘
-            │            │            │
-            └────────────┼────────────┘
-                         │
-                         ▼
-                 ┌───────────────┐
-                 │   PostgreSQL  │
-                 └───────┬───────┘
-                         │
-                    Transactional
-                       Outbox
-                         │
-                         ▼
-                 ┌───────────────┐
-                 │     Kafka     │
-                 └───────┬───────┘
-                         │
-                         ▼
-                  Event Consumers
+              ┌────────┼────────┐
+              ▼        ▼        ▼
+        ┌──────────┐ ┌──────────┐ ┌──────────┐
+        │ Event Svc│ │ Event Svc│ │ Event Svc│
+        │    #1    │ │    #2    │ │    #3    │
+        └────┬─────┘ └────┬─────┘ └────┬─────┘
+             │            │            │
+             └────────────┼────────────┘
+                          │
+                          ▼
+                   ┌───────────────┐
+                   │   PostgreSQL  │
+                   └───────┬───────┘
+                           │
+                       Transactional
+                          Outbox
+                           │
+                           ▼
+                   ┌───────────────┐
+                   │     Kafka     │
+                   └───────┬───────┘
+                           │
+                           ▼
+                    Event Consumers
 
 
         ┌──────────────────────────────────────┐
@@ -285,8 +286,6 @@ FOR UPDATE SKIP LOCKED
 
 together with a `processing` state.
 
----
-
 ## Outbox State Transition
 
 ```text
@@ -297,35 +296,95 @@ processing=false
         ▼
 published=false
 processing=true
+processing_at=<claim time>
         │
         │ Publish to Kafka
         ▼
 published=true
 processing=false
+processing_at=NULL
+published_at=<publish time>
 ```
 
-The worker selects only events where:
+The worker claims unpublished events inside a short database transaction.
 
-```sql
-WHERE published = false
-  AND processing = false
+The selected rows are marked:
+
+```text
+processing = true
+processing_at = current time
 ```
 
-and claims them using:
+before the transaction commits.
 
-```sql
-FOR UPDATE SKIP LOCKED
-```
+This allows multiple workers to process different events concurrently without claiming the same event.
 
-The selected rows are then marked:
+---
+
+## Stale Processing Recovery
+
+A worker can crash after claiming an event and leave the event in:
 
 ```text
 processing = true
 ```
 
-inside the same database transaction.
+To prevent such events from remaining stuck indefinitely, the Outbox Worker checks `processing_at`.
 
-This allows multiple workers to process different events concurrently without claiming the same event.
+An event is considered stale when:
+
+```text
+processing = true
+AND
+processing_at < current time - 5 minutes
+```
+
+Stale events can then be reclaimed by another worker.
+
+Conceptually:
+
+```text
+Worker 1
+   │
+   ▼
+Claim Event
+   │
+   ▼
+processing=true
+processing_at=T
+   │
+   X
+Worker crashes
+   │
+   │
+   │ 5+ minutes
+   ▼
+Worker 2
+   │
+   ▼
+Detect stale processing
+   │
+   ▼
+Reclaim Event
+   │
+   ▼
+Publish to Kafka
+```
+
+Recent processing records are not reclaimed:
+
+```text
+processing=true
+processing_at=<1 minute ago>
+        │
+        ▼
+Not stale
+        │
+        ▼
+Do not reclaim
+```
+
+The current stale-processing threshold is **5 minutes**.
 
 ---
 
@@ -337,7 +396,9 @@ Worker 1
    ▼
 Claim Event #101
    │
+   ▼
 processing=true
+processing_at=T
    │
    ▼
 Publish to Kafka
@@ -352,6 +413,18 @@ SKIP LOCKED
 Cannot claim Event #101
 ```
 
+If Worker 1 crashes and the event remains stale:
+
+```text
+Worker 2
+   │
+   ▼
+Find stale processing event
+   │
+   ▼
+Reclaim Event #101
+```
+
 ---
 
 # 5. Outbox Failure Handling
@@ -364,6 +437,7 @@ processing=true
        │ Kafka publish failed
        ▼
 processing=false
+processing_at=NULL
 ```
 
 The event is released so that it can be processed again.
@@ -389,7 +463,7 @@ Worker crashes
 MarkPublished was not executed
 ```
 
-The event may therefore be published again during a later retry.
+The event may therefore be published again during a later retry or stale recovery.
 
 This is an expected characteristic of an at-least-once Outbox implementation.
 
@@ -416,10 +490,10 @@ Check processed_events
     └── Not found
           │
           ▼
-      Process Event
+       Process Event
           │
           ▼
-    Store Event ID
+     Store Event ID
 ```
 
 This helps protect consumers from duplicate event delivery.
@@ -672,6 +746,7 @@ Concurrency mechanisms:
 
 - Apache Kafka
 - Transactional Outbox Pattern
+- Outbox stale-processing recovery
 - Inbox / idempotent event processing
 
 ## Infrastructure
@@ -804,6 +879,7 @@ The Outbox table contains:
 ```text
 published
 processing
+processing_at
 published_at
 ```
 
@@ -816,6 +892,7 @@ SELECT
     event_type,
     published,
     processing,
+    processing_at,
     published_at
 FROM outbox_events
 ORDER BY id DESC
@@ -827,8 +904,19 @@ Successfully processed events should eventually reach:
 ```text
 published = true
 processing = false
+processing_at = NULL
 published_at != NULL
 ```
+
+For an event currently being processed:
+
+```text
+published = false
+processing = true
+processing_at != NULL
+```
+
+If a worker crashes while processing an event, `processing_at` can be used to identify stale processing records. Events older than the current 5-minute stale threshold can be reclaimed by another worker.
 
 ---
 
@@ -856,8 +944,7 @@ Example:
 
 ```bash
 go test ./test/integration/worker \
-  -run TestOutboxRepository_ClaimUnpublished_Concurrent \
-  -v
+  -run TestOutboxRepository_ClaimUnpublished_Concurrent -v
 ```
 
 Expected behavior:
@@ -867,6 +954,53 @@ total claimed = 1
 ```
 
 This verifies that concurrent workers cannot claim the same event.
+
+---
+
+## Outbox Stale Recovery Tests
+
+The Event Service includes integration tests covering Outbox processing recovery.
+
+### Recover stale processing
+
+```bash
+go test ./test/integration/worker \
+  -run TestOutboxRepository_ClaimUnpublished_RecoversStaleProcessing -v
+```
+
+This verifies that an event with stale `processing_at` can be reclaimed.
+
+### Do not recover recent processing
+
+```bash
+go test ./test/integration/worker \
+  -run TestOutboxRepository_ClaimUnpublished_DoesNotRecoverRecentProcessing -v
+```
+
+This verifies that an actively processing event is not prematurely reclaimed.
+
+### Release clears processing state
+
+```bash
+go test ./test/integration/worker \
+  -run TestOutboxRepository_Release_ClearsProcessingAt -v
+```
+
+This verifies that a failed publish releases both:
+
+```text
+processing
+processing_at
+```
+
+### Successful publish clears processing state
+
+```bash
+go test ./test/integration/worker \
+  -run TestOutboxRepository_MarkPublished_ClearProcessingAt -v
+```
+
+This verifies that a successfully published event reaches the expected final state.
 
 ---
 
@@ -938,6 +1072,8 @@ Prevent race conditions when multiple requests attempt to reserve the same seat.
 
 Persist domain events using the Transactional Outbox Pattern before asynchronous Kafka publishing.
 
+Use stale-processing recovery to prevent claimed Outbox events from remaining stuck indefinitely after a worker failure.
+
 ## Scalability
 
 Run multiple Event Service instances and distribute gRPC requests using client-side round-robin load balancing.
@@ -964,9 +1100,9 @@ Separate domain, application, infrastructure, interface, and worker responsibili
 
 The project currently has the following limitations:
 
-- Outbox processing does not yet have automatic stale-processing recovery
 - A worker crash after Kafka publish but before `MarkPublished` can result in duplicate event publication
 - Kafka delivery therefore follows at-least-once semantics
+- The Outbox stale-processing threshold is currently fixed at 5 minutes
 - No distributed tracing / OpenTelemetry yet
 - No Kubernetes deployment yet
 - No external production-grade load balancer is required for the local Docker Compose demonstration
@@ -977,10 +1113,10 @@ The project currently has the following limitations:
 
 Potential future improvements include:
 
-- Add `processing_at` / lease-based recovery for stuck Outbox events
 - Add Dead Letter Queue (DLQ)
 - Add Kafka retry topics
 - Add OpenTelemetry distributed tracing
+- Make Outbox stale-processing timeout configurable
 - Add Kubernetes deployment
 - Add horizontal autoscaling
 - Add API Gateway
@@ -1010,6 +1146,7 @@ Go Backend
 ├── Apache Kafka
 │   ├── Event-driven Architecture
 │   ├── Transactional Outbox
+│   ├── Outbox Stale Recovery
 │   ├── Inbox / Idempotency
 │   └── Asynchronous Processing
 │
@@ -1033,4 +1170,4 @@ Go Backend
     └── CI/CD
 ```
 
-The main focus of this project is demonstrating how a Go backend can handle **concurrent requests, distributed service communication, reliable asynchronous event processing, and observable multi-instance service deployment**.
+The main focus of this project is demonstrating how a Go backend can handle **concurrent requests, distributed service communication, reliable asynchronous event processing, stale Outbox recovery, and observable multi-instance service deployment**.
